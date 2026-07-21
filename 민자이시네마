@@ -1,0 +1,2489 @@
+"""Minzaist 시네마 — 토스/애플 스타일 영화 검색 앱"""
+
+from __future__ import annotations
+
+import html
+import csv
+import io
+import os
+from collections import Counter
+from datetime import timedelta
+from typing import Any
+
+import streamlit as st
+import streamlit.components.v1 as components
+
+import hearts_store
+import auth_store
+import movie_api
+import openai_helper
+import openai_helper as ai
+
+# ─────────────────────────────────────────────
+# 페이지 설정
+# ─────────────────────────────────────────────
+st.set_page_config(
+    page_title="Minzaist 시네마",
+    page_icon="🎬",
+    layout="wide",
+    initial_sidebar_state="collapsed",
+)
+
+# ─────────────────────────────────────────────
+# 샘플 영화 데이터 (KOBIS 키 없을 때 폴백)
+# ─────────────────────────────────────────────
+SAMPLE_MOVIES: list[dict[str, Any]] = [
+    {
+        "id": 1,
+        "title": "미드나잇 호러",
+        "year": 2023,
+        "director": "김서연",
+        "actors": ["박준호", "이수민", "최하늘"],
+        "genres": ["공포", "스릴러"],
+        "rating": 8.2,
+        "plot": "한적한 산골 펜션에 모인 친구들이 한밤중 사라지기 시작한다. 문 너머에서 들려오는 속삭임은 단순한 장난이 아니었다. 서로를 의하지 못하는 순간, 진짜 공포가 시작된다.",
+        "promo": "잠들 수 없는 밤, 문이 열린다.",
+        "color": "#1a1a2e",
+        "accent": "#e94560",
+        "hearts": 42,
+        "reviews": [
+            {"stars": 5, "text": "소름 돋는 연출과 배우들의 호흡이 완벽했다. 특히 후반부 반전이 잊히지 않는다."},
+            {"stars": 4, "text": "공포영화 팬이라면 꼭 볼 만한 수작."},
+        ],
+    },
+    {
+        "id": 2,
+        "title": "별빛 가족",
+        "year": 2022,
+        "director": "한미경",
+        "actors": ["정우성", "김혜수", "박서준"],
+        "genres": ["가족", "드라마", "힐링"],
+        "rating": 9.1,
+        "plot": "이혼 직전의 부부가 어린 아들의 '별 보기 여행' 소원을 들어주기 위해 전국을 달린다. 서툰 부모와 순수한 아이가 만들어가는 따뜻한 여정.",
+        "promo": "가족이 다시 별이 되는 이야기.",
+        "color": "#2d6a4f",
+        "accent": "#95d5b2",
+        "hearts": 88,
+        "reviews": [
+            {"stars": 5, "text": "울면서 봤다. 가족이란 무엇인지 다시 생각하게 해주는 영화. 대사 하나하나가 가슴에 남고, 엔딩의 별빛 장면은 평생 기억할 것 같다."},
+        ],
+    },
+    {
+        "id": 3,
+        "title": "네뷸라 코드",
+        "year": 2024,
+        "director": "오태양",
+        "actors": ["공유", "전지현", "이정재"],
+        "genres": ["SF", "액션", "스릴러"],
+        "rating": 8.7,
+        "plot": "지구 궤도 위 비밀 연구소에서 발견된 외계 암호. 해독하는 순간 인류의 미래가 갈린다. 시간과 공간을 넘나드는 추격전.",
+        "promo": "우주의 비밀을 여는 열쇠.",
+        "color": "#0b132b",
+        "accent": "#5bc0be",
+        "hearts": 65,
+        "reviews": [
+            {"stars": 5, "text": "비주얼이 압도적. 할리우드 급 스케일."},
+            {"stars": 4, "text": "스토리 전개가 빠르고 몰입감이 좋다. SF 팬 추천."},
+            {"stars": 3, "text": "연출은 좋은데 캐릭터 설명이 조금 부족했다."},
+        ],
+    },
+    {
+        "id": 4,
+        "title": "바다의 숨결",
+        "year": 2021,
+        "director": "윤채원",
+        "actors": ["아이유", "남주혁", "전도연"],
+        "genres": ["힐링", "로맨스", "드라마"],
+        "rating": 8.9,
+        "plot": "번아웃된 작가가 작은 바닷가 마을에서 만난 어부의 일상. 파도 소리와 함께 천천히 치유되어 가는 이야기.",
+        "promo": "파도가 마음을 씻어준다.",
+        "color": "#0077b6",
+        "accent": "#90e0ef",
+        "hearts": 73,
+        "reviews": [
+            {"stars": 5, "text": "힐링이 필요할 때 꼭 보세요. 화면 하나하나가 엽서 같고, OST도 너무 아름답습니다. 마음이 정화되는 느낌."},
+            {"stars": 4, "text": "잔잔하고 예뻐요."},
+        ],
+    },
+    {
+        "id": 5,
+        "title": "질주: 라스트 기어",
+        "year": 2023,
+        "director": "장혁진",
+        "actors": ["마동석", "김무열", "박보영"],
+        "genres": ["액션", "스릴러"],
+        "rating": 7.8,
+        "plot": "은퇴를 앞둔 레이서가 조직의 음모에 휘말린다. 엔진이 울리는 순간, 그는 다시 핸들을 잡는다.",
+        "promo": "마지막 한 바퀴, 모든 것을 건다.",
+        "color": "#6a040f",
+        "accent": "#f48c06",
+        "hearts": 51,
+        "reviews": [
+            {"stars": 4, "text": "액션 신이 진짜 시원하다. 카체이싱 최고."},
+        ],
+    },
+    {
+        "id": 6,
+        "title": "벚꽃 연가",
+        "year": 2020,
+        "director": "배수진",
+        "actors": ["송중기", "한소희", "김태리"],
+        "genres": ["로맨스", "드라마", "힐링"],
+        "rating": 8.4,
+        "plot": "10년 만에 고향에 돌아온 남자와, 벚꽃 아래에서만 만날 수 있었던 첫사랑의 재회. 계절이 바뀌어도 남는 마음.",
+        "promo": "벚꽃이 지면, 사랑이 피어난다.",
+        "color": "#9d4edd",
+        "accent": "#ffc8dd",
+        "hearts": 91,
+        "reviews": [
+            {"stars": 5, "text": "로맨스 영화의 정석. 감성 연출이 일품이고 배우 케미가 환상적이다. 벚꽃 장면만으로도 볼 가치가 충분하다."},
+            {"stars": 4, "text": "달달하고 예쁜 영화. 봄에 보면 더 좋다."},
+        ],
+    },
+    {
+        "id": 7,
+        "title": "그림자 법정",
+        "year": 2022,
+        "director": "이창동",
+        "actors": ["송강호", "이병헌", "전도연"],
+        "genres": ["드라마", "스릴러"],
+        "rating": 9.3,
+        "plot": "한 무죄 판결이 사회를 흔든다. 진실과 정의 사이에서 흔들리는 검사, 변호사, 그리고 피고인의 이야기.",
+        "promo": "정의는 어디에 있는가.",
+        "color": "#212529",
+        "accent": "#adb5bd",
+        "hearts": 77,
+        "reviews": [
+            {"stars": 5, "text": "연기 앙상블이 미쳤다. 한국 드라마 영화의 정수. 법정 신 하나하나가 긴장감 넘치고, 메시지 또한 묵직하다."},
+            {"stars": 5, "text": "두고두고 생각나는 영화."},
+        ],
+    },
+    {
+        "id": 8,
+        "title": "우주 유랑단",
+        "year": 2024,
+        "director": "봉준호",
+        "actors": ["황정민", "박소담", "류승룡"],
+        "genres": ["SF", "가족", "모험"],
+        "rating": 8.5,
+        "plot": "지구를 잃은 가족이 작은 우주선을 타고 새 행성을 찾아 나선다. 우주 먼지 속에서 피어나는 희망과 유머.",
+        "promo": "집이 없어도, 우리는 가족이다.",
+        "color": "#240046",
+        "accent": "#7b2cbf",
+        "hearts": 58,
+        "reviews": [
+            {"stars": 5, "text": "SF인데 따뜻하다. 아이와 함께 보기 좋아요."},
+        ],
+    },
+    {
+        "id": 9,
+        "title": "속삭이는 숲",
+        "year": 2021,
+        "director": "나홍진",
+        "actors": ["최민식", "김고은", "유아인"],
+        "genres": ["공포", "미스터리"],
+        "rating": 8.0,
+        "plot": "실종된 동생을 찾아 들어간 숲. 나무들이 속삭이기 시작하고, 마을 사람들은 입을 다문다.",
+        "promo": "숲은 모든 것을 기억한다.",
+        "color": "#1b4332",
+        "accent": "#d8f3dc",
+        "hearts": 39,
+        "reviews": [
+            {"stars": 4, "text": "분위기 연출이 뛰어나다. 일본 공포 영화 느낌."},
+            {"stars": 3, "text": "무섭긴 한데 결말이 아쉬움."},
+        ],
+    },
+    {
+        "id": 10,
+        "title": "주말의 식탁",
+        "year": 2023,
+        "director": "홍상수",
+        "actors": ["김민희", "정재영", "이선균"],
+        "genres": ["힐링", "드라마", "가족"],
+        "rating": 8.6,
+        "plot": "매주 일요일, 흩어져 살던 가족이 모여 밥을 짓는다. 서툰 대화와 따뜻한 음식이 만들어내는 소소한 기적.",
+        "promo": "밥 한 끼가 우리를 이어준다.",
+        "color": "#bc6c25",
+        "accent": "#dda15e",
+        "hearts": 62,
+        "reviews": [
+            {"stars": 5, "text": "소소한데 울컥한다. 우리 가족 이야기 같았다. 요리 장면이 특히 맛있어 보여서 끝나고 바로 밥 먹으러 갔다."},
+        ],
+    },
+    {
+        "id": 11,
+        "title": "타임워프 러버",
+        "year": 2022,
+        "director": "박찬욱",
+        "actors": ["탕웨이", "하정우", "배두나"],
+        "genres": ["SF", "로맨스", "드라마"],
+        "rating": 8.8,
+        "plot": "매일 같은 하루를 반복하는 남자와, 그 루프 속에서만 그를 기억하는 여자. 시간을 넘어 이어지는 사랑.",
+        "promo": "하루를 천 번 살아도, 너는 처음이다.",
+        "color": "#3c096c",
+        "accent": "#e0aaff",
+        "hearts": 84,
+        "reviews": [
+            {"stars": 5, "text": "로맨스와 SF의 완벽한 결합. 연출 미학이 대단하고 감정선이 섬세하다. 엔딩에서 눈물 쏟음."},
+            {"stars": 4, "text": "신선하고 감동적."},
+        ],
+    },
+    {
+        "id": 12,
+        "title": "불꽃 레이드",
+        "year": 2024,
+        "director": "김지운",
+        "actors": ["이정재", "정우성", "전도연"],
+        "genres": ["액션", "범죄"],
+        "rating": 7.9,
+        "plot": "특수부대 출신 형사가 도시의 암흑가를 단숨에 초토화한다. 총성과 불꽃 사이로 드러나는 배신의 진실.",
+        "promo": "한 번의 레이드, 모든 것을 태운다.",
+        "color": "#370617",
+        "accent": "#ff4d6d",
+        "hearts": 47,
+        "reviews": [
+            {"stars": 4, "text": "액션 연출 최고. 시원하다."},
+        ],
+    },
+]
+
+GENRE_BUTTONS = ["공포", "SF", "가족", "힐링", "액션", "로맨스", "드라마"]
+
+GENRE_ALIASES = {
+    "공포": ["공포", "호러", "horror", "스릴러"],
+    "sf": ["sf", "SF", "공상과학", "사이언스"],
+    "가족": ["가족", "family"],
+    "힐링": ["힐링", "healing", "치유"],
+    "액션": ["액션", "action"],
+    "로맨스": ["로맨스", "romance", "멜로"],
+    "드라마": ["드라마", "drama"],
+}
+
+
+# ─────────────────────────────────────────────
+# 세션 초기화
+# ─────────────────────────────────────────────
+def _clone_movies(movies: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    return [dict(m, reviews=list(m.get("reviews") or []), actors=list(m.get("actors") or []), genres=list(m.get("genres") or [])) for m in movies]
+
+
+def load_catalog() -> tuple[list[dict[str, Any]], str | None]:
+    """KOBIS 설정 시 박스오피스/인기 영화, 없으면 샘플 데이터."""
+    if not movie_api.is_configured():
+        return _clone_movies(SAMPLE_MOVIES), None
+    try:
+        popular = movie_api.fetch_popular(limit=24)
+        trending = movie_api.fetch_trending(limit=12)
+        catalog = movie_api.merge_into_catalog(popular, trending)
+        return catalog, None
+    except Exception as exc:  # noqa: BLE001 — UI에 표시
+        return _clone_movies(SAMPLE_MOVIES), str(exc)
+
+
+def refresh_catalog(*, force: bool = False) -> None:
+    """API 키 추가/변경 후 영화 목록을 다시 불러옵니다."""
+    movies, err = load_catalog()
+    st.session_state.movies = movies
+    st.session_state.api_error = err
+    st.session_state.api_live = movie_api.is_configured() and err is None
+    st.session_state.detail_loaded = set()
+    if force:
+        st.session_state.view = "results"
+        st.session_state.selected_id = None
+
+def init_state() -> None:
+    if "movies" not in st.session_state:
+        refresh_catalog()
+    else:
+        # .env 에 키를 나중에 넣은 경우: 샘플 → 실시간으로 자동 전환
+        configured = movie_api.is_configured()
+        if configured and not st.session_state.get("api_live"):
+            refresh_catalog()
+        elif not configured and st.session_state.get("api_live"):
+            refresh_catalog()
+
+    if "watched" not in st.session_state:
+        st.session_state.watched = []  # [{id, user_rating}]
+    if "favorites" not in st.session_state:
+        st.session_state.favorites = []  # [id, ...]
+    if "selected_id" not in st.session_state:
+        st.session_state.selected_id = None
+    if "search_query" not in st.session_state:
+        st.session_state.search_query = ""
+    if "active_genre" not in st.session_state:
+        st.session_state.active_genre = None
+    if "show_review_form" not in st.session_state:
+        st.session_state.show_review_form = False
+    if "view" not in st.session_state:
+        st.session_state.view = "results"  # results | detail | side
+    if "detail_loaded" not in st.session_state:
+        st.session_state.detail_loaded = set()
+    if "left_panel" not in st.session_state:
+        st.session_state.left_panel = None  # watched | favorites | genre | recommend
+    if "chat_history" not in st.session_state:
+        st.session_state.chat_history = []  # [{role, content}]
+    if "poster_cache" not in st.session_state:
+        st.session_state.poster_cache = {}  # id -> url
+    if "show_minzai" not in st.session_state:
+        st.session_state.show_minzai = True
+    if "minzai_open" not in st.session_state:
+        st.session_state.minzai_open = False
+    if "user_id" not in st.session_state:
+        st.session_state.user_id = None
+    if "nickname" not in st.session_state:
+        st.session_state.nickname = None
+    if "auth_mode" not in st.session_state:
+        st.session_state.auth_mode = "login"  # login | register
+    if "show_nick_form" not in st.session_state:
+        st.session_state.show_nick_form = False
+
+
+def is_logged_in() -> bool:
+    return bool(st.session_state.get("user_id"))
+
+
+def get_admin_user_ids() -> set[str]:
+    raw = os.getenv("ADMIN_USER_IDS", "admin")
+    try:
+        secret_value = st.secrets.get("ADMIN_USER_IDS")
+        if secret_value:
+            raw = str(secret_value)
+    except Exception:  # noqa: BLE001
+        pass
+    return {item.strip() for item in raw.split(",") if item.strip()}
+
+
+def is_admin_user() -> bool:
+    uid = str(st.session_state.get("user_id") or "")
+    return bool(uid and uid in get_admin_user_ids())
+
+
+def require_login_message(action: str = "이 기능") -> None:
+    st.info(f"🔐 {action}을(를) 쓰려면 로그인해 주세요. 상단에서 로그인/회원가입할 수 있어요.")
+
+
+def apply_user_profile(profile: dict) -> None:
+    st.session_state.user_id = profile["user_id"]
+    st.session_state.nickname = profile.get("nickname") or profile["user_id"]
+    st.session_state.watched = list(profile.get("watched") or [])
+    st.session_state.favorites = [int(x) for x in (profile.get("favorites") or [])]
+    st.session_state.show_nick_form = not bool((profile.get("nickname") or "").strip())
+
+
+def persist_user_lists() -> None:
+    uid = st.session_state.get("user_id")
+    if not uid:
+        return
+    auth_store.save_user_lists(
+        uid,
+        st.session_state.get("watched") or [],
+        st.session_state.get("favorites") or [],
+    )
+
+
+def logout_user() -> None:
+    st.session_state.user_id = None
+    st.session_state.nickname = None
+    st.session_state.watched = []
+    st.session_state.favorites = []
+    st.session_state.show_review_form = False
+    st.session_state.show_nick_form = False
+    st.session_state.left_panel = None
+    if st.session_state.get("view") == "side":
+        st.session_state.view = "results"
+
+
+def users_csv_bytes(rows: list[dict[str, Any]]) -> bytes:
+    out = io.StringIO()
+    writer = csv.DictWriter(
+        out,
+        fieldnames=["user_id", "nickname", "password_status", "watched_count", "favorite_count"],
+    )
+    writer.writeheader()
+    writer.writerows(rows)
+    return "\ufeff".join(["", out.getvalue()]).encode("utf-8")
+
+
+def render_admin_panel() -> None:
+    if not is_admin_user():
+        return
+
+    with st.expander("관리자 · 가입 사용자 현황", expanded=False):
+        rows = auth_store.list_users_for_admin()
+        st.caption(
+            "비밀번호 원문은 저장하거나 표시하지 않습니다. password_status는 안전하게 해시 저장됐는지만 보여줍니다."
+        )
+        if rows:
+            st.dataframe(rows, use_container_width=True, hide_index=True)
+            st.download_button(
+                "엑셀에서 열 CSV 다운로드",
+                data=users_csv_bytes(rows),
+                file_name="minzaist-cinema-users.csv",
+                mime="text/csv",
+                use_container_width=True,
+            )
+        else:
+            st.info("아직 가입한 사용자가 없어요.")
+
+
+def upsert_movies(movies: list[dict[str, Any]]) -> None:
+    st.session_state.movies = movie_api.merge_into_catalog(st.session_state.movies, movies)
+
+
+def get_movie(movie_id: int) -> dict[str, Any] | None:
+    for m in st.session_state.movies:
+        if m["id"] == movie_id:
+            return m
+    return None
+
+
+def apply_cached_poster(movie: dict[str, Any]) -> dict[str, Any]:
+    cached = st.session_state.poster_cache.get(movie["id"])
+    # "" 는 검색 실패 마커 — URL이 아님
+    if cached:
+        movie["poster_url"] = cached
+    return movie
+
+
+def enrich_posters(movies: list[dict[str, Any]], *, limit: int = 12) -> list[dict[str, Any]]:
+    """GPT/이미지 검색으로 포스터 URL을 채웁니다. 세션 캐시 + 병렬 조회."""
+    from concurrent.futures import ThreadPoolExecutor, as_completed
+
+    out_map: dict[int, dict[str, Any]] = {}
+    to_fetch: list[dict[str, Any]] = []
+
+    for m in movies:
+        m = dict(m)
+        mid = m["id"]
+        if mid in st.session_state.poster_cache:
+            cached = st.session_state.poster_cache[mid]
+            if cached:
+                m["poster_url"] = cached
+            out_map[mid] = m
+            continue
+        if m.get("poster_url"):
+            st.session_state.poster_cache[mid] = m["poster_url"]
+            out_map[mid] = m
+            continue
+        if len(to_fetch) < limit:
+            to_fetch.append(m)
+        else:
+            out_map[mid] = m
+
+    def _one(movie: dict[str, Any]) -> tuple[int, str]:
+        try:
+            enriched = openai_helper.enrich_movie_poster(movie, force=False)
+            return int(movie["id"]), enriched.get("poster_url") or ""
+        except Exception:  # noqa: BLE001
+            return int(movie["id"]), ""
+
+    if to_fetch:
+        workers = min(6, len(to_fetch))
+        with ThreadPoolExecutor(max_workers=workers) as pool:
+            futures = [pool.submit(_one, m) for m in to_fetch]
+            results = {mid: url for mid, url in (f.result() for f in as_completed(futures))}
+        for m in to_fetch:
+            mid = int(m["id"])
+            url = results.get(mid, "")
+            st.session_state.poster_cache[mid] = url
+            if url:
+                m["poster_url"] = url
+                upsert_movies([m])
+            out_map[mid] = m
+
+    return [out_map.get(m["id"], dict(m)) for m in movies]
+
+
+def ensure_movie_detail(movie_id: int) -> dict[str, Any] | None:
+    """상세 진입 시 감독/출연 정보를 KOBIS에서 보강."""
+    movie = get_movie(movie_id)
+    if not movie:
+        return None
+    if not st.session_state.get("api_live"):
+        return movie
+    if movie_id in st.session_state.detail_loaded and movie.get("director") not in (None, "미상"):
+        return movie
+    try:
+        detailed = movie_api.fetch_movie_detail(movie_id)
+        # 사용자가 올린 hearts / reviews 유지
+        existing_reviews = movie.get("reviews") or []
+        user_reviews = [r for r in existing_reviews if r.get("text")]
+        api_reviews = detailed.get("reviews") or []
+        seen = {r["text"] for r in user_reviews}
+        merged_reviews = user_reviews + [r for r in api_reviews if r["text"] not in seen]
+        detailed["reviews"] = merged_reviews
+        detailed["hearts"] = max(detailed.get("hearts", 0), movie.get("hearts", 0))
+        if movie.get("rating"):
+            detailed["rating"] = max(detailed.get("rating", 0), movie["rating"])
+        upsert_movies([detailed])
+        st.session_state.detail_loaded.add(movie_id)
+        return get_movie(movie_id)
+    except Exception:  # noqa: BLE001
+        return movie
+
+
+def _poster_svg_fallback(movie: dict[str, Any], w: int, h: int) -> str:
+    """포스터 URL이 없을 때 그라데이션 SVG."""
+    year = movie["year"]
+    c1, c2 = movie["color"], movie["accent"]
+    words = movie["title"]
+    line1 = words[:6]
+    line2 = words[6:] if len(words) > 6 else ""
+    gid = f"g{movie['id']}_{w}_{h}"
+    return f"""
+    <svg xmlns="http://www.w3.org/2000/svg" width="{w}" height="{h}" viewBox="0 0 {w} {h}">
+      <defs>
+        <linearGradient id="{gid}" x1="0%" y1="0%" x2="100%" y2="100%">
+          <stop offset="0%" style="stop-color:{c1}"/>
+          <stop offset="100%" style="stop-color:{c2}"/>
+        </linearGradient>
+      </defs>
+      <rect width="{w}" height="{h}" rx="16" fill="url(#{gid})"/>
+      <rect x="12" y="12" width="{w-24}" height="{h-24}" rx="12"
+            fill="none" stroke="rgba(255,255,255,0.25)" stroke-width="1.5"/>
+      <text x="{w/2}" y="{h*0.42}" text-anchor="middle" fill="white"
+            font-family="Apple SD Gothic Neo, Pretendard, sans-serif"
+            font-size="16" font-weight="700">{html.escape(line1)}</text>
+      <text x="{w/2}" y="{h*0.42+22}" text-anchor="middle" fill="white"
+            font-family="Apple SD Gothic Neo, Pretendard, sans-serif"
+            font-size="16" font-weight="700">{html.escape(line2)}</text>
+      <text x="{w/2}" y="{h*0.78}" text-anchor="middle" fill="rgba(255,255,255,0.7)"
+            font-family="Apple SD Gothic Neo, Pretendard, sans-serif"
+            font-size="13">{year}</text>
+      <text x="{w/2}" y="{h*0.88}" text-anchor="middle" fill="rgba(255,255,255,0.5)"
+            font-family="Apple SD Gothic Neo, Pretendard, sans-serif"
+            font-size="11">★ {movie['rating']}</text>
+    </svg>
+    """
+
+
+def poster_html(movie: dict[str, Any], w: int = 180, h: int = 270) -> str:
+    """실제 포스터 이미지(있으면) 또는 그라데이션 SVG."""
+    movie = apply_cached_poster(dict(movie))
+    url = (movie.get("poster_url") or "").strip()
+    fallback = _poster_svg_fallback(movie, w, h)
+    if not url:
+        return fallback
+    safe_url = html.escape(url, quote=True)
+    safe_title = html.escape(movie.get("title") or "poster")
+    # 이미지가 위에, 실패 시 onerror로 제거 → 아래 SVG가 보임
+    return f"""
+    <div style="position:relative;width:{w}px;height:{h}px;border-radius:16px;overflow:hidden;background:#1a0c0c;">
+      <div style="position:absolute;inset:0;">{fallback}</div>
+      <img src="{safe_url}" alt="{safe_title}" loading="lazy"
+           style="position:absolute;inset:0;width:100%;height:100%;object-fit:cover;display:block;z-index:1;"
+           onerror="this.remove()"/>
+    </div>
+    """
+
+
+# 하위 호환
+def poster_svg(movie: dict[str, Any], w: int = 180, h: int = 270) -> str:
+    return poster_html(movie, w, h)
+
+# ─────────────────────────────────────────────
+# CSS — 하늘색 톤 + 소프트 패널 + 클릭 카드
+# ─────────────────────────────────────────────
+def inject_css() -> None:
+    st.markdown(
+        """
+<style>
+@import url('https://cdn.jsdelivr.net/gh/orioncactus/pretendard@v1.3.9/dist/web/static/pretendard.min.css');
+
+html, body, [class*="css"] {
+  font-family: 'Pretendard', -apple-system, BlinkMacSystemFont, 'Apple SD Gothic Neo', sans-serif;
+}
+
+.stApp {
+  background:
+    radial-gradient(ellipse 90% 55% at 50% -8%, rgba(160, 30, 30, 0.42), transparent 58%),
+    radial-gradient(ellipse 70% 45% at 50% 105%, rgba(0,0,0,0.92), transparent 55%),
+    linear-gradient(180deg, #140808 0%, #0a0505 40%, #100808 72%, #060303 100%);
+  color: #f5e6d3;
+}
+.stApp::before {
+  content: "";
+  position: fixed;
+  inset: 0;
+  pointer-events: none;
+  z-index: 0;
+  background:
+    repeating-linear-gradient(
+      90deg,
+      transparent 0,
+      transparent 46px,
+      rgba(255,255,255,0.012) 47px,
+      transparent 48px
+    ),
+    radial-gradient(ellipse 100% 28% at 50% 100%, rgba(40, 12, 12, 0.9), transparent 70%);
+  opacity: 0.85;
+}
+.stApp::after {
+  content: "";
+  position: fixed;
+  left: 0; right: 0; top: 0;
+  height: 72px;
+  pointer-events: none;
+  z-index: 0;
+  background: linear-gradient(180deg, rgba(90, 16, 16, 0.55), transparent);
+  box-shadow: inset 0 40px 60px rgba(0,0,0,0.35);
+}
+.block-container { position: relative; z-index: 1; }
+
+[data-testid="stHeader"] { background: transparent; }
+#MainMenu, footer { visibility: hidden; }
+.block-container {
+  padding-top: 1rem !important;
+  padding-bottom: 2rem !important;
+  max-width: 1280px;
+}
+
+.mz-logo-wrap {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 14px;
+  margin: 4px auto 2px;
+  animation: fadeUp 0.5s ease;
+  text-align: left;
+  text-decoration: none;
+  color: inherit;
+  width: fit-content;
+  max-width: 100%;
+}
+.mz-logo-static { cursor: default; }
+div[class*="st-key-logo_home_btn"] {
+  display: flex !important;
+  justify-content: center !important;
+  margin-bottom: 6px !important;
+}
+div[class*="st-key-logo_home_btn"] button {
+  background: transparent !important;
+  border: 1px solid rgba(201,162,39,0.25) !important;
+  color: #c4a574 !important;
+  box-shadow: none !important;
+  font-size: 0.78rem !important;
+  font-weight: 600 !important;
+  padding: 0.25rem 0.9rem !important;
+  min-height: 0 !important;
+}
+div[class*="st-key-logo_home_btn"] button:hover {
+  border-color: rgba(201,162,39,0.55) !important;
+  color: #f0d9a8 !important;
+  transform: none !important;
+}
+.mz-logo-wrap .mz-logo-text { font-size: 1.85rem; }
+.mz-search-wrap {
+  max-width: 720px;
+  margin: 0 auto 8px;
+}
+.mz-logo-mark {
+  width: 48px; height: 48px;
+  border-radius: 50%;
+  background: linear-gradient(135deg, #c9a227 0%, #8b1a1a 100%);
+  box-shadow: 0 8px 22px rgba(201,162,39,0.35);
+  display: flex; align-items: center; justify-content: center;
+  position: relative;
+  flex-shrink: 0;
+}
+.mz-logo-mark::after {
+  content: '';
+  width: 16px; height: 16px;
+  border: 3px solid #fff;
+  border-radius: 50%;
+  border-top-color: transparent;
+  transform: rotate(-20deg);
+}
+.mz-logo-mark .dot {
+  position: absolute;
+  width: 6px; height: 6px;
+  background: #fff;
+  border-radius: 50%;
+  top: 12px; right: 12px;
+}
+.mz-logo-text {
+  font-size: 1.55rem;
+  font-weight: 800;
+  letter-spacing: -0.03em;
+  color: #f5e6d3;
+  line-height: 1.2;
+}
+.mz-logo-sub {
+  font-size: 0.78rem;
+  color: #c4a574;
+  font-weight: 500;
+  margin-top: 2px;
+}
+
+/* 검색 — 메인 히어로 */
+.mz-search-hero {
+  background: linear-gradient(145deg, rgba(40,18,18,0.92), rgba(20,10,10,0.95));
+  border: 1px solid rgba(201, 162, 39, 0.35);
+  border-radius: 20px;
+  padding: 16px 16px 10px;
+  box-shadow: 0 12px 36px rgba(0,0,0,0.45), inset 0 1px 0 rgba(255,220,150,0.08);
+  margin: 8px 0 18px;
+}
+.mz-search-ico {
+  font-size: 1.4rem;
+  text-align: center;
+  padding-top: 10px;
+  filter: drop-shadow(0 2px 6px rgba(201,162,39,0.45));
+}
+.mz-search-hint {
+  color: #a89070;
+  font-size: 0.8rem;
+  margin: 6px 0 2px;
+}
+
+div[data-testid="stTextInput"] > div > div > input {
+  border-radius: 14px !important;
+  border: 1.5px solid rgba(201, 162, 39, 0.4) !important;
+  background: rgba(12, 8, 8, 0.9) !important;
+  color: #f5e6d3 !important;
+  padding: 16px 18px !important;
+  font-size: 1.08rem !important;
+  box-shadow: inset 0 2px 8px rgba(0,0,0,0.35) !important;
+}
+div[data-testid="stTextInput"] > div > div > input:focus {
+  border-color: #c9a227 !important;
+  box-shadow: 0 0 0 2px rgba(201,162,39,0.25) !important;
+}
+
+/* 소프트 패널 / 배너 틀 */
+.mz-panel {
+  background: linear-gradient(160deg, rgba(48, 20, 20, 0.92), rgba(18, 10, 10, 0.96));
+  border-radius: 16px;
+  padding: 16px 14px;
+  box-shadow: 0 10px 28px rgba(0,0,0,0.5), inset 0 1px 0 rgba(201,162,39,0.12);
+  margin-bottom: 12px;
+  border: 1px solid rgba(201, 162, 39, 0.28);
+  animation: fadeUp 0.45s ease;
+}
+.mz-panel-title {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  font-size: 0.92rem;
+  font-weight: 700;
+  color: #f0d9a8;
+  margin-bottom: 10px;
+  letter-spacing: -0.01em;
+}
+.mz-panel-sub {
+  font-size: 0.72rem;
+  color: #a89070;
+  margin: -6px 0 4px;
+  font-weight: 500;
+}
+.mz-banner {
+  background: linear-gradient(145deg, rgba(48,20,20,0.9), rgba(18,10,10,0.95));
+  border-radius: 16px;
+  padding: 0;
+  box-shadow: 0 8px 22px rgba(0,0,0,0.4);
+  margin-bottom: 10px;
+  border: 1px solid rgba(201, 162, 39, 0.28);
+  overflow: hidden;
+}
+.mz-banner-label {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 14px 14px;
+  font-size: 0.9rem;
+  font-weight: 700;
+  color: #f0d9a8;
+}
+.mz-banner-label span.ic {
+  width: 34px; height: 34px;
+  border-radius: 12px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  font-size: 1rem;
+  background: rgba(201,162,39,0.18);
+}
+.mz-empty {
+  color: #a89070;
+  font-size: 0.82rem;
+  text-align: center;
+  padding: 16px 4px;
+}
+.mz-genre-note {
+  font-size: 0.75rem;
+  color: #64748b;
+  margin-bottom: 6px;
+}
+
+/* 클릭 가능한 포스터 카드 */
+.mz-poster-grid {
+  display: block;
+}
+.mz-poster-card {
+  background: rgba(255,255,255,0.88);
+  border-radius: 18px;
+  padding: 10px 10px 6px;
+  box-shadow: 0 10px 26px rgba(14, 116, 144, 0.1), 0 2px 6px rgba(15, 23, 42, 0.04);
+  border: 1px solid rgba(255,255,255,0.95);
+  text-align: center;
+  transition: transform 0.25s ease, box-shadow 0.25s ease;
+  margin-bottom: 4px;
+}
+.mz-poster-card:hover {
+  transform: translateY(-6px);
+  box-shadow: 0 16px 32px rgba(14, 116, 144, 0.16);
+}
+.mz-poster-card .poster-wrap {
+  border-radius: 14px;
+  overflow: hidden;
+  line-height: 0;
+  box-shadow: 0 6px 16px rgba(15, 23, 42, 0.12);
+}
+.mz-poster-card .poster-wrap img,
+.mz-poster-card .poster-wrap svg {
+  display: block;
+  width: 100%;
+  height: auto;
+}
+.mz-poster-card .meta {
+  margin-top: 8px;
+  margin-bottom: 2px;
+}
+.mz-poster-card .meta .t {
+  font-size: 0.72rem;
+  font-weight: 650;
+  color: #334155;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.mz-poster-card .meta .r {
+  font-size: 0.7rem;
+  color: #f59e0b;
+  font-weight: 600;
+}
+
+/* 포스터 클릭 버튼 — 카드 전체처럼 */
+div[data-testid="stVerticalBlockBorderWrapper"] .mz-hit,
+.mz-hit-wrap .stButton > button,
+div[class*="st-key-"] button {
+  border-radius: 14px !important;
+}
+.stButton > button[kind="secondary"] {
+  background: rgba(30, 14, 14, 0.9) !important;
+  border: 1px solid rgba(201, 162, 39, 0.35) !important;
+  color: #f0d9a8 !important;
+  box-shadow: 0 4px 12px rgba(0,0,0,0.25) !important;
+}
+.poster-hit .stButton > button {
+  background: transparent !important;
+  border: none !important;
+  box-shadow: none !important;
+  color: transparent !important;
+  min-height: 42px !important;
+  margin-top: -42px !important;
+  position: relative;
+  z-index: 2;
+  opacity: 0.02;
+}
+.poster-hit .stButton > button:hover {
+  opacity: 0.08;
+  background: rgba(14,165,233,0.15) !important;
+}
+
+.rank-item {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 8px 6px;
+  border-radius: 12px;
+  margin-bottom: 2px;
+}
+.rank-num {
+  width: 24px; height: 24px;
+  border-radius: 8px;
+  background: rgba(201,162,39,0.18);
+  color: #e8c878;
+  font-weight: 800;
+  font-size: 0.75rem;
+  display: flex; align-items: center; justify-content: center;
+  flex-shrink: 0;
+}
+.rank-item.top .rank-num {
+  background: linear-gradient(135deg, #c9a227, #8b1a1a);
+  color: #fff;
+}
+.rank-info { flex: 1; min-width: 0; }
+.rank-title {
+  font-size: 0.8rem;
+  font-weight: 650;
+  color: #0f172a;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.rank-hearts {
+  font-size: 0.7rem;
+  color: #f43f5e;
+  font-weight: 600;
+}
+
+.detail-shell {
+  background: linear-gradient(160deg, rgba(42,18,18,0.95), rgba(14,8,8,0.98));
+  border-radius: 20px;
+  padding: 26px;
+  box-shadow: 0 16px 40px rgba(0,0,0,0.55), inset 0 1px 0 rgba(201,162,39,0.12);
+  border: 1px solid rgba(201, 162, 39, 0.32);
+  animation: fadeUp 0.4s ease;
+}
+.detail-grid {
+  display: grid;
+  grid-template-columns: 1fr 220px;
+  gap: 28px;
+  align-items: start;
+}
+.detail-title {
+  font-size: 1.5rem;
+  font-weight: 800;
+  color: #f5e6d3;
+  letter-spacing: -0.03em;
+  margin-bottom: 4px;
+}
+.detail-sub {
+  color: #a89070;
+  font-size: 0.88rem;
+  margin-bottom: 16px;
+}
+.detail-badge {
+  display: inline-block;
+  background: rgba(201,162,39,0.15);
+  color: #e8c878;
+  border-radius: 99px;
+  padding: 4px 12px;
+  font-size: 0.75rem;
+  font-weight: 600;
+  margin: 0 4px 6px 0;
+}
+.detail-rating {
+  font-size: 1.1rem;
+  font-weight: 700;
+  color: #f59e0b;
+  margin: 10px 0;
+}
+.detail-plot {
+  color: #e8d5b7;
+  font-size: 0.92rem;
+  line-height: 1.7;
+  margin: 12px 0;
+}
+.detail-promo {
+  background: linear-gradient(135deg, rgba(80,20,20,0.8), rgba(40,15,15,0.9));
+  border-radius: 14px;
+  padding: 14px 16px;
+  color: #f0d9a8;
+  font-weight: 650;
+  font-size: 0.9rem;
+  margin: 14px 0;
+  border-left: 4px solid #c9a227;
+}
+.detail-poster {
+  border-radius: 20px;
+  overflow: hidden;
+  box-shadow: 0 12px 36px rgba(14, 116, 144, 0.18);
+  position: relative;
+  line-height: 0;
+}
+.detail-poster svg, .detail-poster img { width: 100%; height: auto; display: block; }
+.detail-poster > div { width: 100%; }
+.detail-poster img { object-fit: cover; }
+
+.review-block { margin-top: 18px; }
+.review-block h4 {
+  font-size: 0.95rem;
+  font-weight: 700;
+  color: #f0d9a8;
+  margin-bottom: 10px;
+}
+.review-card {
+  background: rgba(30, 14, 14, 0.85);
+  border-radius: 14px;
+  padding: 12px 14px;
+  margin-bottom: 8px;
+  border: 1px solid rgba(201, 162, 39, 0.22);
+}
+.review-stars { color: #f59e0b; font-size: 0.85rem; margin-bottom: 2px; }
+.review-author {
+  font-size: 0.75rem;
+  color: #c4a574;
+  font-weight: 650;
+  margin-bottom: 4px;
+}
+.review-text { color: #d4c0a0; font-size: 0.85rem; line-height: 1.55; }
+
+.mz-auth-bar {
+  text-align: center;
+  color: #f0d9a8;
+  font-size: 0.9rem;
+  margin: 4px auto 10px;
+  padding: 8px 12px;
+  max-width: 720px;
+  background: rgba(30, 14, 14, 0.75);
+  border: 1px solid rgba(201, 162, 39, 0.28);
+  border-radius: 12px;
+}
+.mz-auth-bar .mz-auth-id {
+  color: #a89070;
+  font-size: 0.78rem;
+  font-weight: 500;
+  margin-left: 6px;
+}
+
+.mz-auth-gate {
+  width: min(920px, 100%);
+  margin: 28px auto 18px;
+  display: grid;
+  grid-template-columns: 1fr 380px;
+  gap: 18px;
+  align-items: stretch;
+}
+.mz-auth-hero,
+.mz-auth-card {
+  background: linear-gradient(160deg, rgba(48, 20, 20, 0.93), rgba(18, 10, 10, 0.97));
+  border: 1px solid rgba(201, 162, 39, 0.32);
+  border-radius: 28px;
+  box-shadow: 0 22px 58px rgba(0,0,0,0.5), inset 0 1px 0 rgba(255,220,150,0.08);
+  backdrop-filter: blur(18px);
+}
+.mz-auth-hero {
+  min-height: 420px;
+  padding: 34px;
+  position: relative;
+  overflow: hidden;
+}
+.mz-auth-hero::after {
+  content: "";
+  position: absolute;
+  right: -72px;
+  bottom: -80px;
+  width: 240px;
+  height: 240px;
+  border-radius: 50%;
+  background: radial-gradient(circle, rgba(201,162,39,0.26), transparent 68%);
+}
+.mz-auth-kicker {
+  color: #c9a227;
+  font-size: 0.82rem;
+  font-weight: 800;
+  margin-bottom: 12px;
+}
+.mz-auth-title {
+  max-width: 460px;
+  color: #f5e6d3;
+  font-size: 2.55rem;
+  line-height: 1.05;
+  letter-spacing: -0.045em;
+  font-weight: 900;
+  margin-bottom: 16px;
+}
+.mz-auth-copy {
+  max-width: 430px;
+  color: #c8b697;
+  font-size: 1rem;
+  line-height: 1.72;
+}
+.mz-auth-mini {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin-top: 26px;
+}
+.mz-auth-mini span {
+  display: inline-flex;
+  align-items: center;
+  min-height: 34px;
+  padding: 0 12px;
+  border-radius: 999px;
+  color: #f0d9a8;
+  background: rgba(201,162,39,0.13);
+  border: 1px solid rgba(201,162,39,0.2);
+  font-size: 0.82rem;
+  font-weight: 700;
+}
+.mz-auth-card {
+  padding: 24px;
+}
+.mz-auth-card-title {
+  color: #f5e6d3;
+  font-size: 1.28rem;
+  font-weight: 850;
+  margin-bottom: 8px;
+}
+.mz-auth-card-sub {
+  color: #a89070;
+  font-size: 0.86rem;
+  margin-bottom: 16px;
+  line-height: 1.5;
+}
+.mz-locked-note {
+  width: min(920px, 100%);
+  margin: 0 auto;
+  text-align: center;
+  color: #a89070;
+  font-size: 0.82rem;
+}
+
+@media (max-width: 900px) {
+  .mz-auth-gate { grid-template-columns: 1fr; }
+  .mz-auth-hero { min-height: 320px; }
+  .mz-auth-title { font-size: 2.05rem; }
+}
+
+.section-label {
+  font-size: 1.05rem;
+  font-weight: 750;
+  color: #f0d9a8;
+  margin: 8px 0 4px;
+  letter-spacing: -0.02em;
+}
+.section-desc {
+  font-size: 0.8rem;
+  color: #a89070;
+  margin-bottom: 10px;
+}
+
+@keyframes fadeUp {
+  from { opacity: 0; transform: translateY(10px); }
+  to   { opacity: 1; transform: translateY(0); }
+}
+
+.stButton > button {
+  border-radius: 14px !important;
+  font-weight: 650 !important;
+  transition: transform 0.2s, box-shadow 0.2s !important;
+}
+.stButton > button:hover {
+  transform: translateY(-1px);
+  box-shadow: 0 6px 16px rgba(201,162,39,0.22) !important;
+}
+.stButton > button[kind="primary"] {
+  background: linear-gradient(135deg, #c9a227, #8b1a1a) !important;
+  border: none !important;
+  color: #fff !important;
+}
+.stButton > button[kind="secondary"] {
+  background: rgba(30, 14, 14, 0.9) !important;
+  border: 1px solid rgba(201, 162, 39, 0.35) !important;
+  color: #f0d9a8 !important;
+}
+
+/* 버튼 전역 강제 스타일 제거 — 레이아웃 꼬임 방지 */
+
+@media (max-width: 900px) {
+  .detail-grid { grid-template-columns: 1fr; }
+}
+
+/* 겹치는 카드 롤 (components.html 안 스타일이 본체) */
+.mz-roll-fallback-note { display: none; }
+
+.rank-heart-live {
+  display: block;
+  margin-top: 2px;
+  font-size: 0.78rem;
+  font-weight: 700;
+  color: #ff6b7a;
+}
+.rank-heart-live .n { color: #f5e6d3; font-variant-numeric: tabular-nums; }
+
+.rank-board {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  margin: 0 0 10px;
+}
+.rank-row {
+  display: grid;
+  grid-template-columns: 28px 1fr auto;
+  align-items: center;
+  gap: 8px;
+  padding: 8px 10px;
+  border-radius: 10px;
+  background: rgba(0,0,0,0.28);
+  border: 1px solid rgba(201,162,39,0.18);
+}
+.rank-pos { font-size: 0.85rem; text-align: center; }
+.rank-title {
+  font-size: 0.82rem;
+  font-weight: 650;
+  color: #f0d9a8;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.rank-row .rank-heart-live {
+  margin: 0;
+  font-size: 0.75rem;
+  white-space: nowrap;
+}
+
+.mz-pick-label {
+  font-size: 0.8rem;
+  color: #a89070;
+  font-weight: 600;
+  margin: 4px 0 10px;
+}
+
+/* 플로팅 민자이 FAB */
+.st-key-minzai_fab {
+  position: fixed !important;
+  bottom: 28px !important;
+  right: 28px !important;
+  z-index: 1000 !important;
+}
+.st-key-minzai_fab button {
+  width: 68px !important;
+  height: 68px !important;
+  border-radius: 50% !important;
+  font-size: 1.6rem !important;
+  background: linear-gradient(135deg, #c9a227, #8b1a1a) !important;
+  border: 2px solid rgba(240, 217, 168, 0.55) !important;
+  box-shadow: 0 12px 28px rgba(0, 0, 0, 0.45) !important;
+  color: #fff !important;
+}
+.st-key-minzai_panel {
+  position: fixed !important;
+  bottom: 110px !important;
+  right: 28px !important;
+  width: min(380px, calc(100vw - 40px)) !important;
+  z-index: 1000 !important;
+  background: linear-gradient(160deg, rgba(42,18,18,0.97), rgba(14,8,8,0.98)) !important;
+  border-radius: 18px !important;
+  border: 1px solid rgba(201, 162, 39, 0.35) !important;
+  box-shadow: 0 18px 50px rgba(0, 0, 0, 0.55) !important;
+  padding: 12px 14px 8px !important;
+  max-height: min(520px, 70vh);
+  overflow: auto;
+}
+
+/* 민자이 챗봇 */
+.mz-minzai-shell {
+  background: transparent;
+  border: none;
+  border-radius: 0;
+  box-shadow: none;
+  padding: 4px 2px 2px;
+  margin: 0;
+}
+.mz-minzai-head {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  margin-bottom: 8px;
+}
+.mz-minzai-avatar {
+  width: 56px; height: 56px;
+  flex-shrink: 0;
+  filter: drop-shadow(0 6px 12px rgba(201, 162, 39, 0.35));
+  animation: popBob 2.4s ease-in-out infinite;
+}
+.mz-minzai-name {
+  font-size: 1.05rem;
+  font-weight: 800;
+  color: #f0d9a8;
+  letter-spacing: -0.02em;
+}
+.mz-minzai-sub {
+  font-size: 0.78rem;
+  color: #a89070;
+  font-weight: 500;
+}
+@keyframes popBob {
+  0%, 100% { transform: translateY(0); }
+  50% { transform: translateY(-4px); }
+}
+</style>
+        """,
+        unsafe_allow_html=True,
+    )
+
+
+# ─────────────────────────────────────────────
+# 검색 / 추천 로직
+# ─────────────────────────────────────────────
+def _genres_for_query(q: str) -> set[str]:
+    """검색어에 해당하는 장르 집합 (별칭 포함)."""
+    genre_map = {
+        "공포": "공포",
+        "sf": "SF",
+        "가족": "가족",
+        "힐링": "힐링",
+        "액션": "액션",
+        "로맨스": "로맨스",
+        "드라마": "드라마",
+    }
+    found: set[str] = set()
+    for key, aliases in GENRE_ALIASES.items():
+        if any(a.lower() == q or a.lower() in q or q in a.lower() for a in aliases):
+            gname = genre_map.get(key)
+            if gname:
+                found.add(gname)
+    return found
+
+
+def search_movies(query: str, genre: str | None = None) -> list[dict]:
+    """검색/장르 조회. API 키가 있으면 KOBIS 실시간 검색."""
+    if st.session_state.get("api_live"):
+        try:
+            if genre:
+                results = movie_api.discover_by_genre(genre)
+            else:
+                results = movie_api.search_movies_api(query)
+            upsert_movies(results)
+            return results
+        except Exception as exc:  # noqa: BLE001
+            st.session_state.api_error = str(exc)
+
+    movies = st.session_state.movies
+    if genre:
+        return [m for m in movies if genre in m["genres"]]
+
+    q = (query or "").strip().lower()
+    if not q:
+        return list(movies)
+
+    alias_genres = _genres_for_query(q)
+    results = []
+    for m in movies:
+        blob = " ".join(
+            [
+                m["title"],
+                m["plot"],
+                m["director"],
+                " ".join(m["actors"]),
+                " ".join(m["genres"]),
+                m["promo"],
+            ]
+        ).lower()
+
+        hit = q in blob
+        if not hit and alias_genres and any(g in alias_genres for g in m["genres"]):
+            hit = True
+        if hit:
+            results.append(m)
+    return results
+
+
+def recommend_movies() -> list[dict]:
+    watched = st.session_state.watched
+    if not watched:
+        # 기본: 평점 상위
+        return sorted(st.session_state.movies, key=lambda m: m["rating"], reverse=True)[:6]
+
+    genre_counter: Counter = Counter()
+    for w in watched[-10:]:  # 최근 본 영화 기준
+        m = get_movie(w["id"])
+        if m:
+            genre_counter.update(m["genres"])
+
+    if not genre_counter:
+        return sorted(st.session_state.movies, key=lambda m: m["rating"], reverse=True)[:6]
+
+    top_genre = genre_counter.most_common(1)[0][0]
+    watched_ids = {w["id"] for w in watched}
+
+    if st.session_state.get("api_live") and top_genre in movie_api.GENRE_TMDB_IDS:
+        try:
+            remote = movie_api.discover_by_genre(top_genre, limit=12)
+            upsert_movies(remote)
+            recs = [m for m in remote if m["id"] not in watched_ids]
+            if recs:
+                return sorted(recs, key=lambda m: m["rating"], reverse=True)[:6]
+        except Exception:  # noqa: BLE001
+            pass
+
+    recs = [
+        m
+        for m in st.session_state.movies
+        if top_genre in m["genres"] and m["id"] not in watched_ids
+    ]
+    if not recs:
+        recs = [m for m in st.session_state.movies if top_genre in m["genres"]]
+    return sorted(recs, key=lambda m: m["rating"], reverse=True)[:6]
+
+
+def live_hearts(movie: dict) -> int:
+    """카탈로그 기본값 + 저장된 하트 합계 (실시간)."""
+    base = int(movie.get("hearts", 0) or 0)
+    return hearts_store.get_count(int(movie["id"]), base)
+
+
+def popularity_ranking() -> list[dict]:
+    return sorted(st.session_state.movies, key=live_hearts, reverse=True)
+
+
+def select_movie(movie_id: int) -> None:
+    """영화 선택 → 상세 화면 (본 영화 자동 추가는 하지 않음)."""
+    ensure_movie_detail(movie_id)
+    lock_detail(movie_id)
+    st.session_state.show_review_form = False
+    st.session_state[f"watched_check_{movie_id}"] = is_watched(movie_id)
+
+
+def lock_detail(movie_id: int) -> None:
+    """상세 화면 고정 — 위젯 클릭 후에도 홈으로 튕기지 않게."""
+    mid = int(movie_id)
+    st.session_state._lock_detail_id = mid
+    st.session_state.selected_id = mid
+    st.session_state.view = "detail"
+    st.session_state.left_panel = None
+
+
+def clear_detail_lock() -> None:
+    st.session_state.pop("_lock_detail_id", None)
+
+
+def apply_detail_lock() -> None:
+    """상세 잠금이 있으면 동안은 항상 상세 화면 유지."""
+    lid = st.session_state.get("_lock_detail_id")
+    if lid is None:
+        return
+    st.session_state.view = "detail"
+    st.session_state.selected_id = int(lid)
+    st.session_state.left_panel = None
+
+
+def go_home() -> None:
+    """홈(영화 목록)으로 초기화."""
+    clear_detail_lock()
+    st.session_state.search_query = ""
+    st.session_state.search_input = ""
+    st.session_state["_search_committed"] = ""
+    st.session_state.active_genre = None
+    st.session_state.view = "results"
+    st.session_state.selected_id = None
+    st.session_state.left_panel = None
+    st.session_state.show_review_form = False
+
+
+def _clear_nav_params() -> None:
+    """URL의 home/open 쿼리만 제거 (다른 파라미터는 유지)."""
+    for key in ("home", "open"):
+        if key in st.query_params:
+            try:
+                del st.query_params[key]
+            except Exception:  # noqa: BLE001
+                pass
+
+
+def consume_nav_query() -> None:
+    """예전 링크(?open=) 잔여 쿼리만 정리. 새 창 이동 없이 같은 세션에서 처리."""
+    open_raw = st.query_params.get("open")
+    home = st.query_params.get("home")
+    if open_raw is None and home is None:
+        st.session_state.pop("_nav_applied", None)
+        return
+
+    if home is not None:
+        token = f"home:{home}"
+        if st.session_state.get("_nav_applied") != token:
+            st.session_state._nav_applied = token
+            go_home()
+        _clear_nav_params()
+        return
+
+    token = f"open:{open_raw}"
+    if st.session_state.get("_nav_applied") != token:
+        st.session_state._nav_applied = token
+        try:
+            select_movie(int(str(open_raw)))
+        except (TypeError, ValueError):
+            pass
+    _clear_nav_params()
+
+
+def apply_search_change(q: str) -> None:
+    """검색어만 동기화. 상세/잠금 중에는 화면 전환 없음."""
+    if "_search_committed" not in st.session_state:
+        st.session_state._search_committed = q
+        st.session_state.search_query = q
+        return
+
+    if q == st.session_state._search_committed:
+        return
+
+    st.session_state._search_committed = q
+    st.session_state.search_query = q
+
+    # 상세·잠금·사이드 중에는 검색으로 화면을 바꾸지 않음
+    if st.session_state.get("_lock_detail_id") is not None:
+        return
+    if st.session_state.get("view") in ("detail", "side"):
+        return
+
+    st.session_state.active_genre = None
+    st.session_state.view = "results"
+    st.session_state.selected_id = None
+    st.session_state.left_panel = None
+
+
+def _on_watch_change(movie_id: int) -> None:
+    if not is_logged_in():
+        return
+    key = f"watched_check_{movie_id}"
+    set_watched(movie_id, bool(st.session_state.get(key, False)))
+    lock_detail(movie_id)
+
+
+def _on_toggle_favorite(movie_id: int) -> None:
+    if not is_logged_in():
+        return
+    toggle_favorite(movie_id)
+    lock_detail(movie_id)
+
+
+def _on_add_heart(movie_id: int) -> None:
+    if not is_logged_in():
+        return
+    add_heart(movie_id)
+    lock_detail(movie_id)
+
+
+def _on_toggle_review(movie_id: int) -> None:
+    if not is_logged_in():
+        return
+    st.session_state.show_review_form = not st.session_state.get("show_review_form", False)
+    lock_detail(movie_id)
+
+
+def _on_back_to_list() -> None:
+    clear_detail_lock()
+    st.session_state.view = "results"
+    st.session_state.selected_id = None
+    st.session_state.show_review_form = False
+    st.session_state.left_panel = None
+    _clear_nav_params()
+
+
+def _on_open_movie(movie_id: int) -> None:
+    """같은 페이지에서 상세로 전환 (새 창/URL 이동 없음)."""
+    select_movie(movie_id)
+
+
+def is_watched(movie_id: int) -> bool:
+    return any(w["id"] == movie_id for w in st.session_state.watched)
+
+
+def set_watched(movie_id: int, watched: bool) -> None:
+    """체크 시에만 '내가 본 영화'에 추가/해제."""
+    if not is_logged_in():
+        return
+    if watched:
+        if not is_watched(movie_id):
+            m = get_movie(movie_id)
+            st.session_state.watched.insert(
+                0, {"id": movie_id, "user_rating": m["rating"] if m else 0}
+            )
+    else:
+        st.session_state.watched = [w for w in st.session_state.watched if w["id"] != movie_id]
+    persist_user_lists()
+
+
+def toggle_favorite(movie_id: int) -> None:
+    if not is_logged_in():
+        return
+    favs = st.session_state.favorites
+    if movie_id in favs:
+        favs.remove(movie_id)
+    else:
+        favs.append(movie_id)
+    persist_user_lists()
+
+
+def add_heart(movie_id: int) -> None:
+    """하트 +1 (로그인 필요, 파일에 영속 저장)."""
+    if not is_logged_in():
+        return
+    hearts_store.add_one(int(movie_id))
+
+
+def add_review(movie_id: int, stars: int, text: str) -> None:
+    if not is_logged_in():
+        return
+    m = get_movie(movie_id)
+    if m and text.strip():
+        m["reviews"].append(
+            {
+                "stars": stars,
+                "text": text.strip(),
+                "author": st.session_state.get("nickname") or st.session_state.get("user_id") or "익명",
+            }
+        )
+        m["reviews"].sort(key=lambda r: len(r["text"]), reverse=True)
+
+
+# ─────────────────────────────────────────────
+# UI 컴포넌트
+# ─────────────────────────────────────────────
+LEFT_BANNERS = [
+    ("watched", "🍿", "내가 본 영화"),
+    ("favorites", "⭐", "내 즐겨찾기"),
+    ("genre", "🔍", "장르별 검색"),
+    ("recommend", "🎫", "추천 영화"),
+]
+
+
+def minzai_avatar_svg(size: int = 56) -> str:
+    """팝콘 민자이 — 큰 눈 귀여운 아바타."""
+    return f"""
+    <svg class="mz-minzai-avatar" width="{size}" height="{size}" viewBox="0 0 80 80" xmlns="http://www.w3.org/2000/svg">
+      <ellipse cx="40" cy="58" rx="22" ry="14" fill="#f97316"/>
+      <path d="M22 52c0-2 2-4 5-4h26c3 0 5 2 5 4v8c0 8-8 14-18 14s-18-6-18-14v-8z" fill="#fb923c"/>
+      <circle cx="28" cy="34" r="11" fill="#fef3c7"/>
+      <circle cx="40" cy="26" r="12" fill="#fde68a"/>
+      <circle cx="52" cy="34" r="11" fill="#fef3c7"/>
+      <circle cx="40" cy="38" r="10" fill="#fcd34d"/>
+      <ellipse cx="33" cy="36" rx="7" ry="8" fill="#fff"/>
+      <ellipse cx="47" cy="36" rx="7" ry="8" fill="#fff"/>
+      <circle cx="34" cy="37" r="4.2" fill="#1c1917"/>
+      <circle cx="48" cy="37" r="4.2" fill="#1c1917"/>
+      <circle cx="35.5" cy="35" r="1.4" fill="#fff"/>
+      <circle cx="49.5" cy="35" r="1.4" fill="#fff"/>
+      <path d="M36 46c2.5 2 5.5 2 8 0" stroke="#9a3412" stroke-width="2" fill="none" stroke-linecap="round"/>
+      <circle cx="24" cy="42" r="3" fill="#fda4af" opacity="0.7"/>
+      <circle cx="56" cy="42" r="3" fill="#fda4af" opacity="0.7"/>
+    </svg>
+    """
+
+
+def render_minzai_fab() -> None:
+    """오른쪽 아래 플로팅 아이콘 + 대화 패널."""
+    label = "✕" if st.session_state.minzai_open else "🍿"
+    if st.button(label, key="minzai_fab", help="민자이에게 말하기"):
+        st.session_state.minzai_open = not st.session_state.minzai_open
+        st.rerun()
+
+    if not st.session_state.minzai_open:
+        return
+
+    with st.container(key="minzai_panel"):
+        st.markdown(
+            f"""
+            <div class="mz-minzai-head">
+              {minzai_avatar_svg(48)}
+              <div>
+                <div class="mz-minzai-name">민자이</div>
+                <div class="mz-minzai-sub">뭐든 말해봐 · 영화 찾아줄게</div>
+              </div>
+            </div>
+            """,
+            unsafe_allow_html=True,
+        )
+        if not openai_helper.is_configured():
+            st.caption("`.env`에 OPENAI_API_KEY 를 넣으면 대화할 수 있어요")
+            return
+
+        for msg in st.session_state.chat_history[-12:]:
+            role = "assistant" if msg["role"] == "assistant" else "user"
+            with st.chat_message(role, avatar="🍿" if role == "assistant" else "👤"):
+                st.markdown(msg["content"])
+
+        prompt = st.text_input(
+            "메시지",
+            placeholder="자연스럽게 말해봐… 예: 비 오는 날 보기 좋은 영화",
+            label_visibility="collapsed",
+            key="minzai_text_input",
+        )
+        send = st.button("보내기", key="minzai_send", use_container_width=True, type="primary")
+        if not (send and prompt and prompt.strip()):
+            return
+
+        prompt = prompt.strip()
+        st.session_state.chat_history.append({"role": "user", "content": prompt})
+        with st.spinner("민자이 생각 중…"):
+            try:
+                hist = [
+                    {"role": h["role"], "content": h["content"]}
+                    for h in st.session_state.chat_history[:-1]
+                ]
+                result = openai_helper.chat_minzai(prompt, hist)
+                reply = result.get("reply") or "응?"
+            except Exception as exc:  # noqa: BLE001
+                reply = f"잠깐 머리가 하얘졌어… ({exc})"
+                result = {"reply": reply, "search_query": None, "genre": None}
+
+        st.session_state.chat_history.append({"role": "assistant", "content": reply})
+        # 입력창 초기화
+        st.session_state.minzai_text_input = ""
+
+        if result.get("genre"):
+            clear_detail_lock()
+            st.session_state.active_genre = result["genre"]
+            st.session_state.search_query = ""
+            st.session_state.view = "results"
+            st.session_state.left_panel = None
+            st.session_state.selected_id = None
+        elif result.get("search_query"):
+            clear_detail_lock()
+            st.session_state.search_query = result["search_query"]
+            st.session_state.active_genre = None
+            st.session_state.view = "results"
+            st.session_state.left_panel = None
+            st.session_state.selected_id = None
+        st.rerun()
+
+
+def render_logo() -> None:
+    """로고 + 홈 버튼."""
+    st.markdown(
+        """
+        <div class="mz-logo-wrap mz-logo-static">
+          <div class="mz-logo-mark"><span class="dot"></span></div>
+          <div>
+            <div class="mz-logo-text">Minzaist 시네마</div>
+            <div class="mz-logo-sub">발견하고, 느끼고, 기록하다</div>
+          </div>
+        </div>
+        """,
+        unsafe_allow_html=True,
+    )
+    if st.button("🏠 홈으로", key="logo_home_btn", help="영화 목록 홈으로 이동", use_container_width=False):
+        go_home()
+        _clear_nav_params()
+        st.rerun()
+
+
+def render_auth_bar() -> None:
+    """로그인/회원가입/닉네임 — 서비스 이용의 관문."""
+    if is_logged_in():
+        nick = st.session_state.get("nickname") or st.session_state.user_id
+        st.markdown(
+            f'<div class="mz-auth-bar">👤 <b>{html.escape(str(nick))}</b> 님 환영합니다'
+            f' <span class="mz-auth-id">@{html.escape(str(st.session_state.user_id))}</span></div>',
+            unsafe_allow_html=True,
+        )
+        c1, c2, c3 = st.columns([1.2, 1.2, 1])
+        with c1:
+            if st.button("닉네임 변경", key="btn_nick_edit", use_container_width=True):
+                st.session_state.show_nick_form = not st.session_state.show_nick_form
+                st.rerun()
+        with c2:
+            if st.button("로그아웃", key="btn_logout", use_container_width=True):
+                logout_user()
+                st.rerun()
+        with c3:
+            if is_admin_user():
+                st.caption("관리자 모드")
+        if st.session_state.show_nick_form:
+            with st.form("nick_form", clear_on_submit=False):
+                new_nick = st.text_input("닉네임", value=str(nick), max_chars=16)
+                if st.form_submit_button("닉네임 저장", use_container_width=True, type="primary"):
+                    ok, msg = auth_store.set_nickname(st.session_state.user_id, new_nick)
+                    if ok:
+                        st.session_state.nickname = new_nick.strip()
+                        st.session_state.show_nick_form = False
+                        st.success(msg)
+                        st.rerun()
+                    else:
+                        st.error(msg)
+        render_admin_panel()
+        return
+
+    st.markdown(
+        '<div class="mz-auth-bar">🔐 하트·리뷰·즐겨찾기·내가 본 영화는 로그인 후 이용할 수 있어요</div>',
+        unsafe_allow_html=True,
+    )
+    mode = st.radio(
+        "계정",
+        options=["login", "register"],
+        format_func=lambda x: "로그인" if x == "login" else "회원가입",
+        horizontal=True,
+        key="auth_mode_radio",
+        label_visibility="collapsed",
+    )
+    st.session_state.auth_mode = mode
+
+    if mode == "login":
+        with st.form("login_form", clear_on_submit=False):
+            uid = st.text_input("아이디", placeholder="영문/숫자/_ 3~24자", key="login_uid")
+            pw = st.text_input("비밀번호", type="password", key="login_pw")
+            submitted = st.form_submit_button("로그인", use_container_width=True, type="primary")
+            if submitted:
+                ok, msg, profile = auth_store.login(uid, pw)
+                if ok and profile:
+                    apply_user_profile(profile)
+                    st.success(f"{msg} 닉네임: {profile['nickname']}")
+                    st.rerun()
+                else:
+                    st.error(msg)
+    else:
+        with st.form("register_form", clear_on_submit=False):
+            uid = st.text_input("아이디", placeholder="영문/숫자/_ 3~24자", key="reg_uid")
+            pw = st.text_input("비밀번호", type="password", key="reg_pw")
+            pw2 = st.text_input("비밀번호 확인", type="password", key="reg_pw2")
+            nick = st.text_input("닉네임 (선택)", placeholder="비우면 아이디와 같게 설정", key="reg_nick")
+            submitted = st.form_submit_button("회원가입", use_container_width=True, type="primary")
+            if submitted:
+                if pw != pw2:
+                    st.error("비밀번호 확인이 일치하지 않아요.")
+                else:
+                    ok, msg = auth_store.register(uid, pw, nick)
+                    if ok:
+                        st.success(msg)
+                        st.session_state.auth_mode = "login"
+                        st.rerun()
+                    else:
+                        st.error(msg)
+
+
+def render_auth_gate() -> None:
+    """첫 진입 전용 로그인/회원가입 화면."""
+    st.markdown(
+        """
+        <div class="mz-auth-gate">
+          <section class="mz-auth-hero">
+            <div class="mz-auth-kicker">PRIVATE CINEMA SPACE</div>
+            <div class="mz-auth-title">로그인 후 나만의 영화 취향 공간으로 들어가세요.</div>
+            <div class="mz-auth-copy">
+              하트, 리뷰, 즐겨찾기, 내가 본 영화 목록은 계정에 저장됩니다.
+              가입 후 Minzaist 시네마가 최근 감상 장르를 바탕으로 추천 영화를 정리해드려요.
+            </div>
+            <div class="mz-auth-mini">
+              <span>♥ 실시간 인기 순위</span>
+              <span>★ 내 즐겨찾기</span>
+              <span>🍿 내가 본 영화</span>
+              <span>🎫 취향 추천</span>
+            </div>
+          </section>
+          <section class="mz-auth-card">
+            <div class="mz-auth-card-title">Minzaist 시네마 입장</div>
+            <div class="mz-auth-card-sub">
+              회원가입 또는 로그인을 완료해야 영화 검색 앱을 사용할 수 있어요.
+            </div>
+        """,
+        unsafe_allow_html=True,
+    )
+
+    mode = st.radio(
+        "계정",
+        options=["login", "register"],
+        format_func=lambda x: "로그인" if x == "login" else "회원가입",
+        horizontal=True,
+        key="auth_gate_mode",
+        label_visibility="collapsed",
+    )
+    st.session_state.auth_mode = mode
+
+    if mode == "login":
+        with st.form("gate_login_form", clear_on_submit=False):
+            uid = st.text_input("아이디", placeholder="영문/숫자/_ 3~24자", key="gate_login_uid")
+            pw = st.text_input("비밀번호", type="password", key="gate_login_pw")
+            submitted = st.form_submit_button("로그인하고 입장", use_container_width=True, type="primary")
+            if submitted:
+                ok, msg, profile = auth_store.login(uid, pw)
+                if ok and profile:
+                    apply_user_profile(profile)
+                    st.success(f"{msg} 곧 입장합니다.")
+                    st.rerun()
+                else:
+                    st.error(msg)
+    else:
+        with st.form("gate_register_form", clear_on_submit=False):
+            uid = st.text_input("아이디", placeholder="영문/숫자/_ 3~24자", key="gate_reg_uid")
+            pw = st.text_input("비밀번호", type="password", key="gate_reg_pw")
+            pw2 = st.text_input("비밀번호 확인", type="password", key="gate_reg_pw2")
+            nick = st.text_input("닉네임", placeholder="예: 민자이", key="gate_reg_nick")
+            submitted = st.form_submit_button("회원가입", use_container_width=True, type="primary")
+            if submitted:
+                if pw != pw2:
+                    st.error("비밀번호 확인이 일치하지 않아요.")
+                else:
+                    ok, msg = auth_store.register(uid, pw, nick)
+                    if ok:
+                        st.success("회원가입 완료! 이제 로그인해 주세요.")
+                        st.session_state.auth_gate_mode = "login"
+                        st.session_state.auth_mode = "login"
+                        st.rerun()
+                    else:
+                        st.error(msg)
+
+    st.markdown("</section></div>", unsafe_allow_html=True)
+    st.markdown(
+        '<div class="mz-locked-note">로그인 전에는 영화 검색, 리뷰, 하트, 즐겨찾기 화면이 표시되지 않습니다.</div>',
+        unsafe_allow_html=True,
+    )
+
+
+def render_card_roll(
+    movies: list[dict],
+    key_prefix: str,
+    *,
+    show_rating: bool = True,
+    compact: bool = False,
+    large: bool = False,
+) -> None:
+    """반쯤 겹친 포스터 롤. 클릭은 Streamlit 버튼으로 같은 페이지 상세 전환."""
+    if not movies:
+        st.markdown('<div class="mz-empty">아직 영화가 없어요</div>', unsafe_allow_html=True)
+        return
+
+    shown = movies[:24]
+    need_fetch = [
+        m
+        for m in shown
+        if m["id"] not in st.session_state.poster_cache and not m.get("poster_url")
+    ]
+    if need_fetch:
+        with st.spinner("포스터 불러오는 중…"):
+            shown = enrich_posters(shown, limit=12)
+    else:
+        shown = enrich_posters(shown, limit=0)
+
+    card_w = 168 if large else 150
+    card_h = 252 if large else 225
+    overlap = card_w // 2
+    focus_key = f"roll_focus_{key_prefix}"
+    if focus_key not in st.session_state:
+        st.session_state[focus_key] = min(1, len(shown) - 1)
+    focus_i = int(st.session_state[focus_key]) % len(shown)
+
+    cards_html = []
+    for i, m in enumerate(shown):
+        if show_rating:
+            if compact:
+                meta = f'<div class="meta"><div class="r">★ {m.get("user_rating", m["rating"])}</div></div>'
+            else:
+                meta = (
+                    f'<div class="meta"><div class="t">{html.escape(m["title"])}</div>'
+                    f'<div class="r">★ {m["rating"]}</div></div>'
+                )
+        else:
+            meta = ""
+        active = " is-active" if i == focus_i else ""
+        title = html.escape(m["title"])
+        # <a href> 금지 — 새 창/URL 튕김 원인. div만 사용.
+        cards_html.append(
+            f'<div class="roll-card{active}" data-idx="{i}" style="z-index:{i + 1}" title="{title}">'
+            f'<div class="poster-wrap">{poster_html(m, card_w, card_h)}</div>{meta}</div>'
+        )
+
+    html_doc = f"""<!DOCTYPE html>
+<html><head><meta charset="utf-8"/>
+<style>
+  html, body {{ margin: 0; padding: 0; background: transparent; overflow: hidden;
+    font-family: 'Pretendard', -apple-system, BlinkMacSystemFont, sans-serif; }}
+  .stage {{
+    position: relative;
+    background: linear-gradient(180deg, rgba(28,12,12,0.96), rgba(8,4,4,0.99));
+    border: 1px solid rgba(201,162,39,0.35);
+    border-radius: 20px;
+    box-shadow: 0 14px 40px rgba(0,0,0,0.5), inset 0 1px 0 rgba(201,162,39,0.1);
+    padding: 8px 0 4px;
+  }}
+  .track {{
+    display: flex; align-items: flex-end;
+    overflow-x: auto; overflow-y: hidden;
+    scroll-behavior: smooth; -webkit-overflow-scrolling: touch;
+    padding: 36px 48px 28px; gap: 0;
+    scrollbar-width: thin; scrollbar-color: rgba(201,162,39,0.5) transparent;
+  }}
+  .track::-webkit-scrollbar {{ height: 6px; }}
+  .track::-webkit-scrollbar-thumb {{ background: rgba(201,162,39,0.45); border-radius: 99px; }}
+  .roll-card {{
+    flex: 0 0 auto; width: {card_w}px; margin-left: -{overlap}px;
+    position: relative; transform-origin: center bottom;
+    transition: transform 0.3s cubic-bezier(0.34, 1.56, 0.64, 1), filter 0.25s ease;
+    filter: brightness(0.78); cursor: default;
+  }}
+  .roll-card:first-child {{ margin-left: 0; }}
+  .roll-card .poster-wrap {{
+    width: {card_w}px; height: {card_h}px;
+    border-radius: 14px; overflow: hidden; line-height: 0;
+    box-shadow: 0 10px 24px rgba(0,0,0,0.45); background: #1a0c0c;
+    transition: box-shadow 0.3s ease, outline 0.3s ease;
+  }}
+  .roll-card .poster-wrap > div,
+  .roll-card .poster-wrap svg,
+  .roll-card .poster-wrap img {{
+    display: block; width: 100%; height: 100%;
+  }}
+  .roll-card .poster-wrap img {{ object-fit: cover; }}
+  .roll-card .meta {{ margin-top: 8px; text-align: center; opacity: 0.7; }}
+  .roll-card .meta .t {{
+    font-size: 0.72rem; font-weight: 700; color: #f0d9a8;
+    white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
+    max-width: {card_w}px; margin: 0 auto;
+  }}
+  .roll-card .meta .r {{ font-size: 0.68rem; color: #f59e0b; font-weight: 600; }}
+  .roll-card.is-active {{
+    transform: translateY(-20px) scale(1.1);
+    z-index: 40 !important; filter: brightness(1.05);
+  }}
+  .roll-card.is-active .meta {{ opacity: 1; }}
+  .roll-card.is-active .poster-wrap {{
+    outline: 2px solid #e8c878;
+    box-shadow: 0 0 0 5px #4a2f14, 0 0 0 8px #c9a227, 0 18px 36px rgba(0,0,0,0.55);
+  }}
+  .hint {{ text-align: center; color: #a89070; font-size: 0.72rem; padding: 0 12px 10px; font-weight: 600; }}
+</style></head><body>
+<div class="stage">
+  <div class="track" id="track">{"".join(cards_html)}</div>
+  <div class="hint">마우스를 옮기면 명작 액자가 따라와요 · 아래에서 영화 정보를 여세요</div>
+</div>
+<script>
+(function() {{
+  const track = document.getElementById("track");
+  const cards = Array.from(track.querySelectorAll(".roll-card"));
+  let idx = {focus_i};
+  function setActive(i) {{
+    idx = Math.max(0, Math.min(cards.length - 1, i));
+    cards.forEach((el, j) => el.classList.toggle("is-active", j === idx));
+  }}
+  function nearestToMouse(clientX) {{
+    const rect = track.getBoundingClientRect();
+    const x = clientX - rect.left + track.scrollLeft;
+    let best = 0, bestD = Infinity;
+    cards.forEach((c, i) => {{
+      const center = c.offsetLeft + c.offsetWidth / 2;
+      const d = Math.abs(center - x);
+      if (d < bestD) {{ bestD = d; best = i; }}
+    }});
+    return best;
+  }}
+  track.addEventListener("mousemove", (e) => setActive(nearestToMouse(e.clientX)), {{ passive: true }});
+  cards.forEach((c, i) => c.addEventListener("mouseenter", () => setActive(i)));
+  const cur = cards[idx];
+  if (cur) {{
+    const left = cur.offsetLeft - (track.clientWidth - cur.offsetWidth) / 2;
+    track.scrollLeft = Math.max(0, left);
+  }}
+  setActive(idx);
+}})();
+</script>
+</body></html>"""
+    components.html(html_doc, height=360 if large else 330, scrolling=False)
+
+    # 같은 페이지에서 상세 열기 (URL/새 창 없음)
+    prev_c, open_c, next_c = st.columns([1, 3, 1])
+    with prev_c:
+        if st.button("‹ 이전", key=f"{key_prefix}_prev", use_container_width=True):
+            st.session_state[focus_key] = (focus_i - 1) % len(shown)
+            st.rerun()
+    with next_c:
+        if st.button("다음 ›", key=f"{key_prefix}_next", use_container_width=True):
+            st.session_state[focus_key] = (focus_i + 1) % len(shown)
+            st.rerun()
+    with open_c:
+        cur = shown[focus_i]
+        label = cur["title"] if len(cur["title"]) <= 16 else cur["title"][:15] + "…"
+        st.button(
+            f"🎬 {label} 정보 보기",
+            key=f"{key_prefix}_open_focus",
+            type="primary",
+            use_container_width=True,
+            on_click=_on_open_movie,
+            args=(int(cur["id"]),),
+        )
+
+    # 빠른 선택 (같은 페이지)
+    st.caption("또는 포스터 제목을 눌러 같은 화면에서 정보 보기")
+    per_row = 4
+    for start in range(0, len(shown), per_row):
+        group = shown[start : start + per_row]
+        cols = st.columns(per_row)
+        for i, m in enumerate(group):
+            with cols[i]:
+                short = m["title"] if len(m["title"]) <= 8 else m["title"][:7] + "…"
+                st.button(
+                    short,
+                    key=f"{key_prefix}_pick_{m['id']}_{start + i}",
+                    use_container_width=True,
+                    help=m["title"],
+                    on_click=_on_open_movie,
+                    args=(int(m["id"]),),
+                )
+
+def open_left_panel(panel_key: str) -> None:
+    clear_detail_lock()
+    st.session_state.left_panel = panel_key
+    st.session_state.view = "side"
+    st.session_state.selected_id = None
+    st.session_state.show_review_form = False
+
+
+def render_left_banners() -> None:
+    for key, icon, title in LEFT_BANNERS:
+        active = st.session_state.left_panel == key and st.session_state.view == "side"
+        if st.button(
+            f"{icon}  {title}",
+            key=f"banner_{key}",
+            use_container_width=True,
+            type="primary" if active else "secondary",
+        ):
+            open_left_panel(key)
+            st.rerun()
+
+
+def render_watched_content() -> None:
+    st.markdown('<div class="section-label">내가 본 영화</div>', unsafe_allow_html=True)
+    if not is_logged_in():
+        require_login_message("내가 본 영화")
+        return
+    watched_movies = []
+    for w in st.session_state.watched:
+        m = get_movie(w["id"])
+        if m:
+            watched_movies.append({**m, "user_rating": w["user_rating"]})
+    if not watched_movies:
+        st.markdown('<div class="mz-empty">상세에서 ‘내가 본 영화’를 체크하면 여기에 쌓여요</div>', unsafe_allow_html=True)
+    else:
+        render_card_roll(watched_movies, "watched", show_rating=True, compact=True)
+
+
+def render_favorites_content() -> None:
+    st.markdown('<div class="section-label">내 즐겨찾기</div>', unsafe_allow_html=True)
+    if not is_logged_in():
+        require_login_message("즐겨찾기")
+        return
+    favs = [m for m in (get_movie(fid) for fid in st.session_state.favorites) if m]
+    if not favs:
+        st.markdown('<div class="mz-empty">별 버튼을 눌러 담아보세요</div>', unsafe_allow_html=True)
+    else:
+        render_card_roll(favs, "fav", show_rating=True)
+
+
+def render_genre_content() -> None:
+    st.markdown('<div class="section-label">장르별 검색</div>', unsafe_allow_html=True)
+    row1, row2 = GENRE_BUTTONS[:4], GENRE_BUTTONS[4:]
+    c1 = st.columns(4)
+    for i, g in enumerate(row1):
+        with c1[i]:
+            if st.button(g, key=f"genre_{g}", use_container_width=True):
+                clear_detail_lock()
+                st.session_state.active_genre = g
+                st.session_state.search_query = ""
+                st.session_state.view = "results"
+                st.session_state.left_panel = None
+                st.session_state.selected_id = None
+                st.rerun()
+    if row2:
+        c2 = st.columns(4)
+        for i, g in enumerate(row2):
+            with c2[i]:
+                if st.button(g, key=f"genre_{g}", use_container_width=True):
+                    clear_detail_lock()
+                    st.session_state.active_genre = g
+                    st.session_state.search_query = ""
+                    st.session_state.view = "results"
+                    st.session_state.left_panel = None
+                    st.session_state.selected_id = None
+                    st.rerun()
+
+
+def render_recommend_content() -> None:
+    st.markdown('<div class="section-label">추천 영화</div>', unsafe_allow_html=True)
+    render_card_roll(recommend_movies(), "rec", show_rating=True, large=True)
+
+
+def render_side_panel() -> None:
+    panel = st.session_state.left_panel
+    titles = {k: t for k, _, t in LEFT_BANNERS}
+    st.markdown(
+        f'<div class="mz-panel"><div class="mz-panel-title">{html.escape(titles.get(panel or "", ""))}</div></div>',
+        unsafe_allow_html=True,
+    )
+    if st.button("← 홈으로", key="side_back_home", use_container_width=True):
+        clear_detail_lock()
+        st.session_state.left_panel = None
+        st.session_state.view = "results"
+        st.rerun()
+    if panel == "watched":
+        render_watched_content()
+    elif panel == "favorites":
+        render_favorites_content()
+    elif panel == "genre":
+        render_genre_content()
+    elif panel == "recommend":
+        render_recommend_content()
+    else:
+        st.session_state.view = "results"
+        st.rerun()
+
+
+@st.fragment(run_every=timedelta(seconds=5))
+def render_ranking_panel() -> None:
+    st.markdown(
+        """
+        <div class="mz-panel">
+          <div class="mz-panel-title">🔥 실시간 영화 인기순위</div>
+          <div class="mz-panel-sub">하트를 누른 사람 수 · 실시간 반영</div>
+        </div>
+        """,
+        unsafe_allow_html=True,
+    )
+    ranking = popularity_ranking()[:10]
+    if not ranking:
+        st.markdown('<div class="mz-empty">순위 데이터가 없어요</div>', unsafe_allow_html=True)
+        return
+
+    for i, m in enumerate(ranking):
+        title = m["title"] if len(m["title"]) <= 9 else m["title"][:8] + "…"
+        hc = live_hearts(m)
+        medal = ["🥇", "🥈", "🥉"][i] if i < 3 else f"{i + 1}."
+        label = f"{medal} {title}  ♥ {hc:,}"
+        st.button(
+            label,
+            key=f"rank_{m['id']}",
+            use_container_width=True,
+            help=f"현재 ♥ {hc:,}명 · {m['title']}",
+            type="primary" if i < 3 else "secondary",
+            on_click=_on_open_movie,
+            args=(int(m["id"]),),
+        )
+
+
+def render_detail(movie: dict) -> None:
+    mid = int(movie["id"])
+    if mid not in st.session_state.poster_cache and not movie.get("poster_url"):
+        with st.spinner("포스터 불러오는 중…"):
+            enriched = enrich_posters([movie], limit=1)
+            movie = enriched[0] if enriched else movie
+    else:
+        movie = apply_cached_poster(dict(movie))
+
+    is_fav = movie["id"] in st.session_state.favorites
+    reviews_sorted = sorted(movie.get("reviews") or [], key=lambda r: len(r["text"]), reverse=True)
+
+    badges = "".join(f'<span class="detail-badge">{html.escape(g)}</span>' for g in movie["genres"])
+    if reviews_sorted:
+        parts = []
+        for r in reviews_sorted:
+            stars = "★" * r["stars"] + "☆" * (5 - r["stars"])
+            author = html.escape(str(r.get("author") or "익명"))
+            parts.append(
+                f'<div class="review-card"><div class="review-stars">{stars}</div>'
+                f'<div class="review-author">{author}</div>'
+                f'<div class="review-text">{html.escape(r["text"])}</div></div>'
+            )
+        review_html = "".join(parts)
+    else:
+        review_html = '<div class="mz-empty">아직 리뷰가 없습니다</div>'
+
+    st.markdown(
+        f"""
+        <div class="detail-shell">
+          <div class="detail-grid">
+            <div>
+              <div class="detail-title">{html.escape(movie["title"])}</div>
+              <div class="detail-sub">{movie["year"]} · 감독 {html.escape(movie["director"])} · {html.escape(", ".join(movie["actors"]))}</div>
+              {badges}
+              <div class="detail-rating">★ {movie["rating"]} &nbsp;·&nbsp; ♥ {live_hearts(movie)}</div>
+              <div class="detail-plot">{html.escape(movie["plot"])}</div>
+              <div class="detail-promo">“{html.escape(movie["promo"])}”</div>
+              <div class="review-block">
+                <h4>리뷰 (긴 글 우선)</h4>
+                {review_html}
+              </div>
+            </div>
+            <div>
+              <div class="detail-poster">{poster_html(movie, 220, 330)}</div>
+            </div>
+          </div>
+        </div>
+        """,
+        unsafe_allow_html=True,
+    )
+
+    # 내가 본 영화 / 즐겨찾기 / 하트 / 리뷰 — 로그인 필요
+    if not is_logged_in():
+        require_login_message("하트·리뷰·즐겨찾기·내가 본 영화")
+        st.button(
+            "← 목록",
+            key=f"btn_back_{mid}",
+            use_container_width=True,
+            on_click=_on_back_to_list,
+        )
+        return
+
+    watch_key = f"watched_check_{mid}"
+    if watch_key not in st.session_state:
+        st.session_state[watch_key] = is_watched(mid)
+
+    st.checkbox(
+        "🍿 내가 본 영화로 체크",
+        key=watch_key,
+        help="체크하면 왼쪽 ‘내가 본 영화’에 추가되고, 해제하면 빠집니다.",
+        on_change=_on_watch_change,
+        args=(mid,),
+    )
+
+    a1, a2, a3, a4 = st.columns(4)
+    with a1:
+        st.button(
+            f"❤️ 하트 ({live_hearts(movie)})",
+            key=f"btn_heart_{mid}",
+            use_container_width=True,
+            type="primary",
+            on_click=_on_add_heart,
+            args=(mid,),
+        )
+    with a2:
+        st.button(
+            "✍️ 리뷰",
+            key=f"btn_review_{mid}",
+            use_container_width=True,
+            on_click=_on_toggle_review,
+            args=(mid,),
+        )
+    with a3:
+        label = "⭐ 즐겨찾기 해제" if is_fav else "☆ 즐겨찾기"
+        st.button(
+            label,
+            key=f"btn_fav_{mid}",
+            use_container_width=True,
+            on_click=_on_toggle_favorite,
+            args=(mid,),
+        )
+    with a4:
+        st.button(
+            "← 목록",
+            key=f"btn_back_{mid}",
+            use_container_width=True,
+            on_click=_on_back_to_list,
+        )
+
+    if st.session_state.show_review_form:
+        st.markdown("##### 리뷰 작성")
+        with st.form(f"review_form_{mid}", clear_on_submit=True):
+            stars = st.slider("별점", 1, 5, 5)
+            text = st.text_area("리뷰 내용", placeholder="영화에 대한 감상을 자유롭게 적어주세요", height=100)
+            submitted = st.form_submit_button("리뷰 저장", use_container_width=True, type="primary")
+            if submitted:
+                if text.strip():
+                    add_review(mid, stars, text)
+                    st.session_state.show_review_form = False
+                    lock_detail(mid)
+                    st.success("리뷰가 저장되었습니다!")
+                    st.rerun()
+                else:
+                    st.warning("리뷰 내용을 입력해주세요.")
+
+
+def render_results() -> None:
+    genre = st.session_state.active_genre
+    query = st.session_state.search_query
+
+    if genre:
+        results = search_movies("", genre=genre)
+        st.markdown(f'<div class="section-label">장르 · {html.escape(genre)}</div>', unsafe_allow_html=True)
+        st.markdown(
+            f'<div class="section-desc">{len(results)}편의 영화를 찾았어요</div>',
+            unsafe_allow_html=True,
+        )
+    elif (query or "").strip():
+        results = search_movies(query)
+        st.markdown(
+            f'<div class="section-label">검색 · “{html.escape(query)}”</div>',
+            unsafe_allow_html=True,
+        )
+        st.markdown(
+            f'<div class="section-desc">{len(results)}편의 영화를 찾았어요</div>',
+            unsafe_allow_html=True,
+        )
+    else:
+        results = list(st.session_state.movies)
+        st.markdown('<div class="section-label">오늘의 영화</div>', unsafe_allow_html=True)
+        st.markdown(
+            '<div class="section-desc">포스터를 가로로 넘겨보세요</div>',
+            unsafe_allow_html=True,
+        )
+
+    if results:
+        render_card_roll(results, "search", show_rating=True, large=True)
+    else:
+        st.info("검색 결과가 없습니다. 다른 키워드나 장르를 시도해보세요.")
+
+
+def main() -> None:
+    init_state()
+    inject_css()
+    consume_nav_query()
+    apply_detail_lock()
+
+    # 첫 화면은 로그인/회원가입만 노출합니다.
+    render_logo()
+    if not is_logged_in():
+        render_auth_gate()
+        return
+
+    # 로그인 후 앱 본문
+    render_auth_bar()
+
+    with st.expander("API 상태", expanded=False):
+        bits = []
+        bits.append("KOBIS OK" if st.session_state.get("api_live") else "KOBIS")
+        bits.append("OpenAI OK" if openai_helper.is_configured() else "OpenAI 키 필요")
+        st.caption(" · ".join(bits))
+        c1, c2 = st.columns(2)
+        with c1:
+            if st.button("새로고침", use_container_width=True):
+                refresh_catalog(force=True)
+                st.rerun()
+        with c2:
+            if st.button("키 점검", use_container_width=True):
+                st.write(movie_api.diagnose())
+                st.write(openai_helper.diagnose())
+
+    # 로고 아래 검색창 (중앙) — 돋보기 아이콘
+    st.markdown('<div class="mz-search-wrap mz-search-hero">', unsafe_allow_html=True)
+    ico_col, input_col = st.columns([0.08, 0.92], gap="small")
+    with ico_col:
+        st.markdown('<div class="mz-search-ico">🔍</div>', unsafe_allow_html=True)
+    with input_col:
+        # key만 사용 (value= 동시 사용 시 상세 화면에서 홈으로 튕기는 원인)
+        if "search_input" not in st.session_state:
+            st.session_state.search_input = st.session_state.get("search_query", "")
+        if "_search_committed" not in st.session_state:
+            st.session_state._search_committed = st.session_state.get("search_query", "")
+        q = st.text_input(
+            "영화 검색",
+            placeholder="🔍 영화 제목, 배우, 감독, 장르로 검색",
+            label_visibility="collapsed",
+            key="search_input",
+        )
+    st.markdown(
+        '<div class="mz-search-hint">예: 호프, 파묘, 액션 · 민자이(오른쪽 아래 🍿)에게도 물어보세요</div>',
+        unsafe_allow_html=True,
+    )
+    st.markdown("</div>", unsafe_allow_html=True)
+
+    apply_search_change(q)
+
+    # 사이드 좁게 + 중앙(포스터·순위) 최대
+    left, center, right = st.columns([0.85, 3.5, 0.9], gap="medium")
+
+    with left:
+        render_left_banners()
+
+    with center:
+        if st.session_state.view == "detail" and st.session_state.selected_id:
+            movie = ensure_movie_detail(st.session_state.selected_id)
+            if movie:
+                render_detail(movie)
+            else:
+                st.warning("영화 정보를 불러오지 못했어요. 홈에서 다시 선택해 주세요.")
+                if st.button("← 홈으로", key="detail_missing_home"):
+                    go_home()
+                    st.rerun()
+        elif st.session_state.view == "side" and st.session_state.left_panel:
+            render_side_panel()
+        else:
+            render_results()
+
+    with right:
+        render_ranking_panel()
+
+    # 오른쪽 아래 플로팅 민자이
+    render_minzai_fab()
+
+
+if __name__ == "__main__":
+    main()
